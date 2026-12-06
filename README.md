@@ -1,6 +1,10 @@
 # Quorum
 
-Quorum is a small project I built to learn how card fraud detection works. You give it the details of a card payment, and it tells you how likely it is that the payment is fraud.
+Quorum looks at a card payment and tells you how likely it is to be fraud.
+
+Every payment has a few details, like how much it was for, what time it happened, and how far it was from where the cardholder normally shops. Quorum looks at those details and gives the payment a score from 0% to 100%. The higher the score, the more suspicious the payment looks. If the score is high enough, Quorum raises an alert, which simply means "this one looks suspicious, someone should check it".
+
+I built it to learn how a fraud detection system works from start to finish, from making the data to showing the results on a live web page. The payments in it are made up by a program. No real customer data is used.
 
 **Live demo:** https://quorum-fraud-detection.onrender.com
 
@@ -23,15 +27,28 @@ A quorum is the group of people who have to agree before a decision is made. My 
 5. **The API.** A small Flask app (`ml/app.py`) takes a payment and sends back the score and whether it is flagged.
 6. **The dashboard.** A web page (`web/index.html`) shows a live feed of fake payments being scored, and lets you check one yourself.
 
+## Alerts and false alarms
+
+These two words come up a lot, so here is what they mean.
+
+- **Alert:** Quorum gives a payment a high score and flags it as suspicious.
+- **Caught fraud:** an alert on a payment that really was fraud. This is what we want.
+- **False alarm:** an alert on a payment that was actually fine. For example, a real customer on holiday abroad buys something late at night. It looks risky, but it is them. In real life, this is the customer whose card gets blocked for no reason.
+- **Missed fraud:** a fraud payment that did not raise an alert. The thief gets away with it.
+
+A good system catches as much fraud as it can without sending too many false alarms.
+
 ## What I got
 
-On the 20,000 test payments, 417 were fraud.
+I tested Quorum on 20,000 payments it had never seen before. 417 of them were fraud. Here is how it did.
 
 | What I measured | Result | What it means |
 |---|---|---|
-| Recall | about 71% | Out of every 100 frauds, it catches about 71. |
-| Precision | about 36% | Out of every 100 alerts, about 36 are real fraud. The rest are false alarms. |
+| Recall | about 71% | Out of every 100 frauds, it catches about 71 and misses about 29. |
+| Precision | about 36% | Out of every 100 alerts, about 36 are real fraud. The other 64 are false alarms. |
 | F1 | 0.47 | One number that mixes the two. |
+
+In plain numbers, that is roughly 295 of the 417 frauds caught, about 830 alerts raised in total, and about 535 of those alerts were false alarms.
 
 I did not use accuracy, because it is misleading here. If a model said "not fraud" every single time, it would be 98% accurate and still catch nothing.
 
