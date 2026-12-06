@@ -1,6 +1,8 @@
-# Live Fraud Detection
+# Quorum: Card Fraud Detection
 
 Flags suspicious card transactions. All data is **synthetic**.
+
+**Why "Quorum"?** A quorum is the group that must agree before a decision is made. The model is a random forest of 100 decision trees, and their votes are averaged into one fraud score for each payment.
 
 ## Design
 simulator -> Spring Boot ingest -> Flask scoring API -> MySQL -> React live dashboard
