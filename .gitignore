@@ -1,0 +1,4 @@
+__pycache__/
+.venv/
+ml/model.joblib
+.pytest_cache/
