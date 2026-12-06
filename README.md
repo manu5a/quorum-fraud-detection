@@ -1,47 +1,88 @@
-# Quorum: Card Fraud Detection
+# Quorum
 
-Flags suspicious card transactions. All data is **synthetic**.
+Quorum is a small project I built to learn how card fraud detection works. You give it the details of a card payment, and it tells you how likely it is that the payment is fraud.
 
-**Why "Quorum"?** A quorum is the group that must agree before a decision is made. The model is a random forest of 100 decision trees, and their votes are averaged into one fraud score for each payment.
+**Live demo:** https://quorum-fraud-detection.onrender.com
 
-## Design
-simulator -> Spring Boot ingest -> Flask scoring API -> MySQL -> React live dashboard
+The demo runs on a free server, so if nobody has used it for a while, the first load can take about a minute. Please give it a moment.
 
-| Part | Status |
-|---|---|
-| Transaction simulator (Python) | Built |
-| Model (scikit-learn random forest) | Built |
-| Scoring API (Flask) | Built |
-| Dashboard (plain JavaScript, served by Flask) | Built |
-| Ingest service (Spring Boot, MySQL) | Planned |
-| Live dashboard (React) | Planned |
-| Docker, CI, deployment | Planned |
+## Why I built it
 
-## Run (Python 3.11+)
+When you pay with a card, the bank has a split second to decide if it was really you. If it misses a fraud, the customer loses money. If it blocks a normal payment, the customer gets stuck at the till. Fraud is also rare, so it is easy to miss. I wanted to build a simple version of this system myself and see how well it can do.
+
+## Why it is called Quorum
+
+A quorum is the group of people who have to agree before a decision is made. My model works the same way. It has 100 small decision trees, and each tree looks at the payment and votes. Quorum takes the average of all the votes and gives one number: the chance that the payment is fraud.
+
+## How it works
+
+1. **Fake payments.** I don't have real bank data, so a small Python program (`ml/simulator.py`) makes up payments. Every payment has six details: the amount, the hour of the day, how far it is from the cardholder's usual place, how many payments were made in the last 10 minutes, whether it is a new device, and whether it is a foreign payment. About 2 in 100 of the fake payments are fraud. Fraud payments are made to look riskier (for example, more often at night, far from home, on a new device).
+2. **Training.** The model (`ml/train.py`) learns from 60,000 of these payments. It is a random forest from scikit-learn.
+3. **Choosing the alert line.** The model gives a score between 0 and 1. I need to pick a score above which a payment is flagged. I picked it using a different set of 20,000 payments, so I am not marking my own homework.
+4. **Testing.** Then I tested it on another 20,000 payments the model had never seen.
+5. **The API.** A small Flask app (`ml/app.py`) takes a payment and sends back the score and whether it is flagged.
+6. **The dashboard.** A web page (`web/index.html`) shows a live feed of fake payments being scored, and lets you check one yourself.
+
+## What I got
+
+On the 20,000 test payments, 417 were fraud.
+
+| What I measured | Result | What it means |
+|---|---|---|
+| Recall | about 71% | Out of every 100 frauds, it catches about 71. |
+| Precision | about 36% | Out of every 100 alerts, about 36 are real fraud. The rest are false alarms. |
+| F1 | 0.47 | One number that mixes the two. |
+
+I did not use accuracy, because it is misleading here. If a model said "not fraud" every single time, it would be 98% accurate and still catch nothing.
+
+There is a trade-off. If I lower the alert line, it catches more fraud but sends more false alarms. If I raise it, there are fewer false alarms but more missed frauds. A real company would choose this based on how much each kind of mistake costs.
+
+These results are only for my fake data. They say nothing about real-world fraud.
+
+## Tools I used
+
+- Python
+- scikit-learn (the random forest)
+- Flask (the API)
+- pytest (tests)
+- Gunicorn (runs the app on the server)
+- Plain JavaScript, HTML and CSS (the dashboard)
+- Render (hosting) and GitHub
+
+## Run it on your computer
+
+You need Python 3.11 or newer.
+
     python -m venv .venv
-    source .venv/bin/activate      # Windows: .venv\Scripts\activate
+    source .venv/bin/activate      # on Windows: .venv\Scripts\activate
     pip install -r requirements.txt
     python -m ml.train
     python -m pytest
-    flask --app ml.app run        # then open http://127.0.0.1:5000
+    flask --app ml.app run
 
-Try it:
+Then open http://127.0.0.1:5000 in your browser.
+
+To test the API directly:
 
     curl -X POST http://127.0.0.1:5000/score -H "Content-Type: application/json" \
       -d '{"amount":900,"hour":3,"distance_km":1200,"txns_last_10min":6,"new_device":1,"foreign":1}'
 
-## Results (20,000 synthetic test transactions, 417 fraud)
-| Precision | Recall | F1 |
-|---|---|---|
-| 0.356 | 0.707 | 0.474 |
+It sends back the fraud probability and `flagged` as true or false.
 
-The alert threshold is chosen on a separate validation set to maximise F1.
-These numbers describe the simulator only, not real-world fraud.
+## Put it online yourself (Render, free)
 
-## Deploy (Render, free tier)
-1. Push this folder to a GitHub repository.
-2. On render.com choose New > Blueprint (or Web Service) and select the repository.
-3. If you create a Web Service by hand, use:
+1. Push this folder to your own GitHub repository.
+2. On render.com choose New, then Blueprint, and pick the repository. The `render.yaml` file has the settings.
+3. If you make a Web Service by hand instead, use these:
    - Build command: `pip install -r requirements.txt && python -m ml.train`
    - Start command: `gunicorn ml.app:app`
-4. Open the URL Render gives you. The free tier sleeps when idle, so the first load can take about a minute.
+
+## What is not done yet
+
+Things I would like to add later: a Spring Boot service that receives payments, a MySQL database, a React dashboard, Docker, and automatic tests on every push. None of these are built yet.
+
+## A note on how I made this
+
+I built this with help from Claude, and I am now rebuilding it myself, line by line, so that I understand every part.
+
+Developed by Manoj. © 2026 Manoj. All rights reserved.
