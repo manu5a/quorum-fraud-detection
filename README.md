@@ -4,7 +4,7 @@ Quorum looks at a card payment and tells you how likely it is to be fraud.
 
 Every payment has a few details, like how much it was for, what time it happened, and how far it was from where the cardholder normally shops. Quorum looks at those details and gives the payment a score from 0% to 100%. The higher the score, the more suspicious it looks. If the score is high enough, Quorum raises an **alert**, which simply means "this one looks suspicious, someone should check it".
 
-Version 2 goes further than a score. Every payment is saved in a database, every alert can be reviewed by an investigator, and every score comes with an explanation of why the model gave it.
+It does more than give a score. Every payment is saved in a database, every alert can be reviewed by an investigator, and every score comes with an explanation of why the model gave it.
 
 I built this to learn how a fraud detection system works from start to finish. The payments in it are made up by a program. No real customer data is used.
 
@@ -12,7 +12,7 @@ I built this to learn how a fraud detection system works from start to finish. T
 
 The demo runs on a free server, so if nobody has used it for a while, the first load can take about a minute.
 
-## What is new in version 2
+## What is in it
 
 - **Three models are compared**, not one: Random Forest, Logistic Regression and Gradient Boosting. The best one is picked automatically.
 - **Every score is explained** with SHAP. You can see which details pushed the score up or down.
@@ -30,9 +30,9 @@ Banks already have systems like this, and much better ones. I did not build Quor
 
 ## Why it is called Quorum
 
-A quorum is the group of people who have to agree before a decision is made. The first version of my model worked the same way: 100 small decision trees that each voted, and the average of the votes was the score. That idea gave the project its name.
+A quorum is the group of people who have to agree before a decision is made. A random forest works the same way: 100 small decision trees each vote, and the average of the votes is the score. That idea gave the project its name.
 
-In version 2 the model is chosen by the numbers instead. Read the next sections to see what that means for the name.
+The model Quorum uses is chosen by the numbers, not by the name. Read the results below to see which one wins and why.
 
 ## How it works
 
@@ -168,7 +168,7 @@ Two things to know about the free plan. The free PostgreSQL database on Render i
 - The data is fake. There is no real bank data in this project.
 - There is no login, so anyone can change an alert. A real system would need accounts and roles.
 - The rate limit is kept in memory, so it works for one server only.
-- The Docker build and the Render deploy of version 2 have not been tested by me yet. The tests, the code checks and the PostgreSQL run were.
+- The Docker build and the Render deploy have not been tested by me yet. The tests, the code checks and the PostgreSQL run were.
 
 ## A note on how I made this
 

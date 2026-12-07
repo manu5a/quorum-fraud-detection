@@ -1,6 +1,6 @@
 """OpenAPI description of the API, served at /openapi.json and shown at /docs."""
 
-VERSION = "2.0.0"
+VERSION = "1.0.0"
 
 _err = {"$ref": "#/components/schemas/Error"}
 
