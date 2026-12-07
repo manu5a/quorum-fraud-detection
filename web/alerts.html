@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quorum · Fraud alerts</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<div id="top"></div>
+<main>
+<div class="title"><div><h1>Fraud alerts</h1><p>Every payment that scored above the alert line. Review each one, assign it, add notes and record the outcome.</p></div></div>
+<div class="split">
+  <div>
+    <section class="card">
+      <div class="chips" id="statusChips" role="group" aria-label="Filter by status"></div>
+      <form id="filters" style="margin-top:12px">
+        <div class="fields">
+          <label class="wide">Alert or transaction ID<input name="q" placeholder="e.g. ALT-000012 or 1042" autocomplete="off"></label>
+          <label>Risk<select name="risk"><option value="all">All</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+          <label>Assigned to<select name="assigned_to" id="assignFilter"><option value="">Anyone</option><option value="unassigned">Unassigned</option></select></label>
+          <label>Sort by<select name="sortmix">
+            <option value="created_at:desc">Newest first</option><option value="created_at:asc">Oldest first</option>
+            <option value="fraud_probability:desc">Highest fraud probability</option><option value="updated_at:desc">Recently updated</option></select></label>
+          <button>Apply</button>
+        </div>
+      </form>
+      <p class="toast err" id="err" role="alert"></p>
+    </section>
+    <section class="card">
+      <div class="scroll"><table>
+        <thead><tr><th>Alert</th><th>Time</th><th class="num">Amount</th><th class="num">Score</th><th>Risk</th><th>Status</th><th>Assigned to</th></tr></thead>
+        <tbody id="rows"></tbody></table></div>
+      <div class="pager" id="pager"></div>
+    </section>
+  </div>
+  <aside class="card" id="panel" style="position:sticky;top:12px"><div class="empty">Select an alert to review it.</div></aside>
+</div>
+</main>
+<div id="foot"></div>
+<script src="/static/app.js"></script>
+<script>
+Q.shell("/fraud-alerts");
+const $ = (id) => document.getElementById(id);
+const form = $("filters");
+const STATUSES = ["New", "Under Review", "Confirmed Fraud", "False Positive"];
+let state = { page: 1, status: "all", sort: "created_at", order: "desc" };
+let selected = Number(new URLSearchParams(location.search).get("alert")) || null;
+let investigators = [];
+
+function params() {
+  const [sort, order] = form.elements.sortmix.value.split(":");
+  return { page: state.page, per_page: 15, status: state.status === "all" ? "" : state.status, risk: form.elements.risk.value === "all" ? "" : form.elements.risk.value,
+    assigned_to: form.elements.assigned_to.value, q: form.elements.q.value.trim(), sort, order };
+}
+
+async function loadList() {
+  $("err").textContent = "";
+  try {
+    const d = await Q.api("/alerts", { params: params() });
+    $("statusChips").replaceChildren(...["all", ...STATUSES].map((s) => Q.el("button", { class: "chip" + (state.status === s ? " on" : ""), onclick: () => { state.status = s; state.page = 1; loadList(); } },
+      s === "all" ? "All" : s, Q.el("i", { text: d.status_counts[s] }))));
+    const body = $("rows");
+    if (!d.items.length) body.replaceChildren(Q.el("tr", {}, Q.el("td", { colspan: 7, class: "empty", text: "No alerts match these filters." })));
+    else body.replaceChildren(...d.items.map((a) => Q.el("tr", { class: "link" + (a.id === selected ? " sel" : ""), onclick: () => select(a.id) },
+      Q.el("td", { text: a.reference }), Q.el("td", { text: Q.when(a.created_at) }), Q.el("td", { class: "num", text: Q.money(a.amount) }),
+      Q.el("td", { class: "num", text: Q.pct(a.fraud_probability) }), Q.el("td", {}, Q.riskBadge(a.risk_level)), Q.el("td", {}, Q.statusBadge(a.status)),
+      Q.el("td", { class: "wrap", text: a.assigned_to || "-" }))));
+    Q.pager($("pager"), d, (n) => { state.page = n; loadList(); });
+  } catch (e) { $("err").textContent = e.message; $("rows").replaceChildren(); $("pager").replaceChildren(); }
+}
+
+async function select(id) {
+  selected = id;
+  history.replaceState(null, "", "?alert=" + id);
+  for (const tr of document.querySelectorAll("#rows tr")) tr.classList.toggle("sel", tr.firstChild && tr.firstChild.textContent === "ALT-" + String(id).padStart(6, "0"));
+  try { drawPanel(await Q.api("/alerts/" + id)); }
+  catch (e) { $("panel").replaceChildren(Q.el("div", { class: "empty", role: "alert", text: e.message })); }
+}
+
+function drawPanel(a) {
+  const t = a.transaction;
+  const names = [...new Set([...investigators, ...(a.assigned_to ? [a.assigned_to] : [])])];
+  const statusSel = Q.el("select", { id: "fStatus" }, STATUSES.map((s) => Q.el("option", { value: s, selected: s === a.status, text: s })));
+  const assignSel = Q.el("select", { id: "fAssign" }, Q.el("option", { value: "", text: "Unassigned", selected: !a.assigned_to }), names.map((n) => Q.el("option", { value: n, selected: n === a.assigned_to, text: n })));
+  const notes = Q.el("textarea", { id: "fNotes", maxlength: 2000, "aria-label": "Investigation notes", placeholder: "What did you check? What did the customer say?" }); notes.value = a.notes;
+  const toast = Q.el("p", { class: "toast", role: "status", "aria-live": "polite" });
+  const dd = (k, v) => [Q.el("dt", { text: k }), Q.el("dd", {}, v)];
+  const save = Q.el("button", { text: "Save changes", onclick: async () => {
+    save.disabled = true; toast.className = "toast"; toast.textContent = "Saving...";
+    try {
+      const updated = await Q.api("/alerts/" + a.id, { method: "PATCH", body: { status: statusSel.value, assigned_to: assignSel.value || null, notes: notes.value } });
+      drawPanel(updated); $("panel").querySelector(".toast").className = "toast ok"; $("panel").querySelector(".toast").textContent = "Saved."; loadList();
+    } catch (e) { toast.className = "toast err"; toast.textContent = e.message; save.disabled = false; }
+  } });
+  $("panel").replaceChildren(
+    Q.el("div", { class: "between" }, Q.el("h2", { text: a.reference }), Q.el("span", {}, Q.riskBadge(a.risk_level), " ", Q.statusBadge(a.status))),
+    Q.el("div", { class: "reason", text: a.reason }),
+    Q.el("dl", { class: "kv" },
+      ...dd("Transaction", Q.el("a", { href: "/history/" + t.id, text: a.transaction_reference })),
+      ...dd("Amount", Q.money(t.amount)), ...dd("Fraud score", Q.pct(t.fraud_probability)), ...dd("Payment time", Q.whenLong(t.created_at)),
+      ...dd("Alert opened", Q.whenLong(a.created_at)), ...dd("Last updated", Q.whenLong(a.updated_at)),
+      ...(t.simulated_label === null ? [] : dd("True answer (simulation)", t.simulated_label ? "Fraud" : "Genuine"))),
+    Q.el("h3", { text: "Investigation" }),
+    Q.el("label", {}, "Status", statusSel), Q.el("div", { style: "height:8px" }),
+    Q.el("label", {}, "Assigned to", assignSel), Q.el("div", { style: "height:8px" }),
+    Q.el("label", {}, "Notes", notes), Q.el("div", { style: "height:10px" }),
+    save, toast);
+}
+
+form.onsubmit = (e) => { e.preventDefault(); state.page = 1; loadList(); };
+(async () => {
+  try {
+    investigators = (await Q.api("/investigators")).items;
+    for (const n of investigators) $("assignFilter").append(Q.el("option", { value: n, text: n }));
+  } catch { /* the list still works without the dropdown names */ }
+  await loadList();
+  if (selected) select(selected);
+})();
+</script>
+</body></html>

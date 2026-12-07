@@ -1,4 +1,9 @@
 __pycache__/
+*.pyc
 .venv/
-ml/model.joblib
+.env
+*.db
 .pytest_cache/
+.ruff_cache/
+# The trained model is made by `python -m ml.train`, so it is not stored in git.
+ml/artifacts/

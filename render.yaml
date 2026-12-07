@@ -3,6 +3,22 @@ services:
     name: quorum-fraud-detection
     runtime: python
     plan: free
+    # Deploy only after the GitHub checks (CI) have passed.
+    autoDeployTrigger: checksPass
     buildCommand: pip install -r requirements.txt && python -m ml.train
-    startCommand: gunicorn ml.app:app
+    startCommand: python -m quorum.seed --if-empty && gunicorn "quorum.app:create_app()" --workers 1 --threads 4
     healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: TRUST_PROXY
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: quorum-db
+          property: connectionString
+
+databases:
+  # The free Render database is deleted 30 days after it is created.
+  - name: quorum-db
+    plan: free

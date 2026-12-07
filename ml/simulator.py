@@ -1,4 +1,5 @@
 """Generates synthetic card transactions. No real customer data is used."""
+
 import random
 
 FEATURES = ["amount", "hour", "distance_km", "txns_last_10min", "new_device", "foreign"]

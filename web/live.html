@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quorum · Live scoring</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<div id="top"></div>
+<main>
+<div class="title"><div><h1>Live scoring</h1><p>Check one payment yourself, or watch simulated payments being scored as they arrive. Every payment is stored in the database.</p></div></div>
+
+<section class="card">
+  <div class="between"><h2>Check a transaction</h2></div>
+  <form id="f">
+    <div class="fields">
+      <label>Amount (€)<input name="amount" type="number" min="0.01" step="any" value="900" required></label>
+      <label>Hour (0-23)<input name="hour" type="number" min="0" max="23" value="3" required></label>
+      <label>Distance (km)<input name="distance_km" type="number" min="0" step="any" value="1200" required></label>
+      <label>Payments in 10 min<input name="txns_last_10min" type="number" min="0" value="6" required></label>
+      <label>New device<select name="new_device"><option value="1">Yes</option><option value="0">No</option></select></label>
+      <label>Abroad<select name="foreign"><option value="1">Yes</option><option value="0">No</option></select></label>
+      <button>Check</button>
+    </div>
+  </form>
+  <div id="out" aria-live="polite"></div>
+</section>
+
+<section class="card">
+  <div class="between"><h2>Incoming transactions (simulated)</h2><div class="row"><span class="muted small" id="count"></span><button id="t">Pause</button></div></div>
+  <div class="scroll"><table><thead><tr><th>ID</th><th class="num">Amount</th><th>Hour</th><th class="num">Km</th><th>Device</th><th>Abroad</th><th class="num">Score</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <p class="note" id="feednote"></p>
+</section>
+</main>
+<div id="foot"></div>
+<script src="/static/app.js"></script>
+<script>
+Q.shell("/live");
+const $ = (id) => document.getElementById(id);
+const KEYS = ["amount", "hour", "distance_km", "txns_last_10min", "new_device", "foreign"];
+
+// ---- check one payment ----
+$("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const x = {};
+  for (const k of KEYS) x[k] = Number(e.target.elements[k].value);
+  const out = $("out");
+  out.replaceChildren();
+  try {
+    const r = await Q.api("/score", { method: "POST", body: x });
+    out.replaceChildren(
+      Q.el("p", { class: "toast " + (r.flagged ? "err" : "ok") },
+        r.flagged ? "ALERT raised · " : "OK, payment allowed · ", "fraud score " + Q.pct(r.fraud_probability), " ",
+        r.risk_level ? Q.riskBadge(r.risk_level) : null),
+      r.reason ? Q.el("div", { class: "reason", text: r.reason }) : null,
+      Q.el("p", { class: "note" }, "Alert line is " + Q.pct(r.threshold) + ". ", Q.el("a", { href: "/history/" + r.transaction_id, text: "See why " + r.reference + " scored this way" }), r.alert_id ? [" · ", Q.el("a", { href: "/fraud-alerts?alert=" + r.alert_id, text: "Open the alert" })] : null));
+  } catch (err) { out.replaceChildren(Q.el("p", { class: "toast err", role: "alert", text: err.message })); }
+};
+
+// ---- simulated feed (same rules as ml/simulator.py) ----
+const rnd = Math.random, int = (a, b) => a + Math.floor(rnd() * (b - a + 1)), exp = (m) => -Math.log(1 - rnd()) * m;
+const pick = (a) => a[int(0, a.length - 1)];
+const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+function make() {
+  const fraud = rnd() < 0.02, risky = rnd() < (fraud ? 0.75 : 0.03);
+  return { fraud, amount: Math.max(0.01, +Math.exp((risky ? 5 : 3.3) + gauss()).toFixed(2)), hour: risky && rnd() < 0.5 ? int(0, 5) : int(0, 23),
+    distance_km: +exp(risky ? 400 : 15).toFixed(1), txns_last_10min: risky ? int(2, 8) : pick([0, 0, 0, 1, 1, 2, 3]),
+    new_device: +(rnd() < (risky ? 0.6 : 0.04)), foreign: +(rnd() < (risky ? 0.5 : 0.05)) };
+}
+const LIMIT = 150;
+let shown = 0, running = true, busy = false, pauseUntil = 0;
+function note() {
+  $("count").textContent = shown + " scored this visit";
+  $("feednote").textContent = shown >= LIMIT ? `Feed paused after ${LIMIT} payments to keep the demo database small. Press Resume for more.` : "";
+}
+async function tick() {
+  if (!running || busy || document.hidden || Date.now() < pauseUntil) return;
+  if (shown >= LIMIT) { running = false; $("t").textContent = "Resume"; note(); return; }
+  busy = true;
+  try {
+    const x = make();
+    const r = await Q.api("/score", { method: "POST", body: { amount: x.amount, hour: x.hour, distance_km: x.distance_km, txns_last_10min: x.txns_last_10min, new_device: x.new_device, foreign: x.foreign, source: "simulator", label: x.fraud ? 1 : 0 } });
+    shown++;
+    const tr = Q.el("tr", { class: "link" + (r.flagged ? " flag" : ""), onclick: () => (location.href = "/history/" + r.transaction_id) },
+      Q.el("td", { text: r.reference }), Q.el("td", { class: "num", text: Q.money(x.amount) }), Q.el("td", { text: Q.hourText(x.hour) }),
+      Q.el("td", { class: "num", text: x.distance_km }), Q.el("td", { text: x.new_device ? "New" : "Known" }), Q.el("td", { text: x.foreign ? "Yes" : "No" }),
+      Q.el("td", { class: "num", text: Q.pct(r.fraud_probability) }), Q.el("td", {}, Q.resultBadge(r.flagged)));
+    $("rows").prepend(tr);
+    while ($("rows").children.length > 15) $("rows").lastChild.remove();
+    note();
+  } catch (e) {
+    if (e.status === 429) { pauseUntil = Date.now() + 15000; $("feednote").textContent = "Slow down: too many requests. The feed resumes in a few seconds."; }
+    else $("feednote").textContent = e.message;
+  } finally { busy = false; }
+}
+$("t").onclick = () => { if (!running) shown = shown >= LIMIT ? 0 : shown; running = !running; $("t").textContent = running ? "Pause" : "Resume"; note(); };
+note();
+for (let i = 0; i < 6; i++) setTimeout(tick, i * 250);
+setInterval(tick, 1200);
+</script>
+</body></html>

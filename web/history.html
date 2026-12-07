@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quorum · Transactions</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<div id="top"></div>
+<main>
+<div class="title"><div><h1>Transaction history</h1><p>Every payment Quorum has scored. Search by ID, filter, sort and open any row to see why it scored the way it did.</p></div></div>
+
+<section class="card">
+  <form id="filters">
+    <div class="fields">
+      <label class="wide">Transaction ID<input name="q" placeholder="e.g. 1042 or TXN-001042" autocomplete="off"></label>
+      <label>Result<select name="result"><option value="all">All</option><option value="legitimate">Legitimate</option><option value="suspicious">Suspicious</option></select></label>
+      <label>Min amount (€)<input name="min_amount" type="number" min="0" step="any"></label>
+      <label>Max amount (€)<input name="max_amount" type="number" min="0" step="any"></label>
+      <label>Sort by<select name="sortmix">
+        <option value="created_at:desc">Newest first</option><option value="created_at:asc">Oldest first</option>
+        <option value="fraud_probability:desc">Highest fraud probability</option><option value="fraud_probability:asc">Lowest fraud probability</option>
+        <option value="amount:desc">Largest amount</option><option value="amount:asc">Smallest amount</option></select></label>
+      <label>Per page<select name="per_page"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+      <div class="row"><button>Apply</button><button type="button" class="ghost" id="reset">Reset</button></div>
+    </div>
+  </form>
+  <p class="toast err" id="err" role="alert"></p>
+</section>
+
+<section class="card">
+  <div class="scroll"><table>
+    <thead><tr><th>ID</th><th class="sort" data-sort="created_at">Time</th><th class="num sort" data-sort="amount">Amount</th><th>Hour</th><th class="num">Km</th><th class="num">Pay/10m</th><th>Device</th><th>Abroad</th><th class="num sort" data-sort="fraud_probability">Score</th><th>Result</th><th>Risk</th><th>Alert</th></tr></thead>
+    <tbody id="rows"></tbody></table></div>
+  <div class="pager" id="pager"></div>
+</section>
+</main>
+<div id="foot"></div>
+<script src="/static/app.js"></script>
+<script>
+Q.shell("/history");
+const $ = (id) => document.getElementById(id);
+const form = $("filters");
+const FIELDS = ["q", "result", "min_amount", "max_amount", "per_page"];
+let state = { page: 1, sort: "created_at", order: "desc" };
+
+// the address bar holds the filters, so a search can be shared or reloaded
+function fromUrl() {
+  const p = new URLSearchParams(location.search);
+  for (const f of FIELDS) if (p.has(f)) form.elements[f].value = p.get(f);
+  state = { page: Number(p.get("page")) || 1, sort: p.get("sort") || "created_at", order: p.get("order") || "desc" };
+  form.elements.sortmix.value = state.sort + ":" + state.order;
+}
+function params() {
+  const out = { page: state.page, sort: state.sort, order: state.order };
+  for (const f of FIELDS) out[f] = form.elements[f].value.trim();
+  if (out.result === "all") out.result = "";
+  return out;
+}
+async function load() {
+  $("err").textContent = "";
+  const p = params();
+  history.replaceState(null, "", "?" + new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v !== "" && v !== undefined))));
+  try {
+    const d = await Q.api("/transactions", { params: p });
+    const body = $("rows");
+    if (!d.items.length) body.replaceChildren(Q.el("tr", {}, Q.el("td", { colspan: 12, class: "empty", text: "No transactions match these filters." })));
+    else body.replaceChildren(...d.items.map((t) => Q.el("tr", { class: "link" + (t.flagged ? " flag" : ""), onclick: () => (location.href = "/history/" + t.id) },
+      Q.el("td", { text: t.reference }), Q.el("td", { text: Q.when(t.created_at) }), Q.el("td", { class: "num", text: Q.money(t.amount) }),
+      Q.el("td", { text: Q.hourText(t.hour) }), Q.el("td", { class: "num", text: t.distance_km }), Q.el("td", { class: "num", text: t.txns_last_10min }),
+      Q.el("td", { text: t.new_device ? "New" : "Known" }), Q.el("td", { text: t.foreign ? "Yes" : "No" }),
+      Q.el("td", { class: "num", text: Q.pct(t.fraud_probability) }), Q.el("td", {}, Q.resultBadge(t.flagged)),
+      Q.el("td", {}, Q.riskBadge(t.alert && t.alert.risk_level)),
+      Q.el("td", { text: t.alert ? t.alert.status : "-" }))));
+    Q.pager($("pager"), d, (n) => { state.page = n; load(); window.scrollTo({ top: 0 }); });
+    for (const th of document.querySelectorAll("th.sort")) th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.sort === state.sort ? (state.order === "asc" ? " ▲" : " ▼") : "");
+  } catch (e) { $("err").textContent = e.message; $("rows").replaceChildren(); $("pager").replaceChildren(); }
+}
+form.onsubmit = (e) => { e.preventDefault(); const [s, o] = form.elements.sortmix.value.split(":"); state = { page: 1, sort: s, order: o }; load(); };
+$("reset").onclick = () => { form.reset(); state = { page: 1, sort: "created_at", order: "desc" }; load(); };
+for (const th of document.querySelectorAll("th.sort")) th.onclick = () => {
+  state.order = state.sort === th.dataset.sort && state.order === "desc" ? "asc" : "desc"; state.sort = th.dataset.sort; state.page = 1;
+  form.elements.sortmix.value = state.sort + ":" + state.order; load();
+};
+fromUrl(); load();
+</script>
+</body></html>

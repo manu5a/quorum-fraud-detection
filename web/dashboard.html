@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quorum · Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<div id="top"></div>
+<main>
+<div class="title"><div><h1>Dashboard</h1><p>How many payments were checked, how many looked suspicious, and what investigators decided.</p></div></div>
+
+<section class="card">
+  <div class="row">
+    <div class="chips" id="presets" role="group" aria-label="Quick date ranges"></div>
+    <label>From<input type="date" id="from"></label>
+    <label>To<input type="date" id="to"></label>
+    <button id="apply">Apply</button>
+  </div>
+  <p class="toast err" id="err" role="alert"></p>
+</section>
+
+<div class="stats" id="kpis"></div>
+
+<div class="grid2">
+  <section class="card"><h2>Transaction volume</h2><p class="sub">Payments checked each day. Red is the part that raised an alert.</p><div id="volume" class="chart"></div></section>
+  <section class="card"><h2>Fraud trend</h2><p class="sub">Share of payments flagged each day (days with fewer than 10 payments are left out), and cases investigators confirmed as fraud.</p><div id="trend" class="chart"></div></section>
+</div>
+
+<div class="split">
+  <section class="card"><div class="between"><h2>Recent fraud alerts</h2><a href="/fraud-alerts" class="small">All alerts</a></div>
+    <div class="scroll"><table><thead><tr><th>Alert</th><th>Time</th><th class="num">Amount</th><th class="num">Score</th><th>Risk</th><th>Status</th></tr></thead><tbody id="recent"></tbody></table></div></section>
+  <section class="card"><div class="between"><h2>Model performance</h2><a href="/model" class="small">Details</a></div>
+    <div id="model"></div></section>
+</div>
+</main>
+<div id="foot"></div>
+<script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+Q.shell("/");
+const $ = (id) => document.getElementById(id);
+const PRESETS = [["Last 7 days", 6], ["Last 30 days", 29], ["Last 90 days", 89], ["All time", null]];
+let range = { from: Q.daysAgo(29), to: Q.today() };
+
+function drawPresets() {
+  $("presets").replaceChildren(...PRESETS.map(([label, n]) => {
+    const from = n === null ? "" : Q.daysAgo(n), to = n === null ? "" : Q.today();
+    const on = range.from === from && range.to === to;
+    return Q.el("button", { class: "chip" + (on ? " on" : ""), onclick: () => { range = { from, to }; load(); }, text: label });
+  }));
+  $("from").value = range.from; $("to").value = range.to;
+}
+
+function kpi(value, label, hint) {
+  return Q.el("div", {}, Q.el("b", { text: value }), label, hint ? Q.el("small", { text: hint }) : null);
+}
+
+function drawKpis(s) {
+  const t = s.totals, r = s.rates;
+  $("kpis").replaceChildren(
+    kpi(Q.num(t.transactions), "Transactions processed"),
+    kpi(Q.num(t.suspicious), "Suspicious", r.suspicious_rate === null ? "" : Q.pct(r.suspicious_rate) + " of all payments"),
+    kpi(Q.num(t.confirmed_fraud), "Confirmed fraud cases", `${Q.num(t.new_alerts + t.under_review)} alerts still open`),
+    kpi(Q.num(t.false_positives), "False positives", r.false_positive_rate === null ? "No alerts reviewed yet" : Q.pct(r.false_positive_rate) + " of reviewed alerts"),
+    kpi(r.fraud_detection_rate === null ? "-" : Q.pct(r.fraud_detection_rate, 0), "Fraud detection rate", `Of ${Q.num(t.labelled_frauds)} simulated frauds in this range`));
+}
+
+function drawCharts(s) {
+  const days = s.daily.map((d) => d.date);
+  if (!days.length) {
+    for (const id of ["volume", "trend"]) $(id).replaceChildren(Q.el("div", { class: "empty", text: "No payments in this date range." }));
+    return;
+  }
+  Plotly.react("volume", [
+    { x: days, y: s.daily.map((d) => d.transactions - d.suspicious), type: "bar", name: "Allowed", marker: { color: "#b9bec6" }, hovertemplate: "%{y} allowed<extra></extra>" },
+    { x: days, y: s.daily.map((d) => d.suspicious), type: "bar", name: "Suspicious", marker: { color: Q.COLORS.red }, hovertemplate: "%{y} suspicious<extra></extra>" },
+  ], Q.layout({ barmode: "stack", yaxis: { gridcolor: "#dcdfe4", title: "Payments" } }), Q.PLOT);
+  Plotly.react("trend", [
+    { x: days, y: s.daily.map((d) => d.confirmed_fraud), type: "bar", name: "Confirmed fraud cases", marker: { color: "rgba(43,48,54,.55)" }, yaxis: "y2", hovertemplate: "%{y} confirmed<extra></extra>" },
+    { x: days, y: s.daily.map((d) => (d.transactions >= 10 ? (100 * d.suspicious) / d.transactions : null)), connectgaps: true, type: "scatter", mode: "lines+markers", name: "Flagged %", line: { color: Q.COLORS.green, width: 2 }, marker: { size: 4 }, hovertemplate: "%{y:.1f}% flagged<extra></extra>" },
+  ], Q.layout({
+    yaxis: { gridcolor: "#dcdfe4", title: "Flagged %", rangemode: "tozero" },
+    yaxis2: { overlaying: "y", side: "right", title: "Cases", rangemode: "tozero", showgrid: false, dtick: 1 },
+  }), Q.PLOT);
+}
+
+function drawRecent(s) {
+  const body = $("recent");
+  if (!s.recent_alerts.length) { body.replaceChildren(Q.el("tr", {}, Q.el("td", { colspan: 6, class: "empty", text: "No alerts in this date range." }))); return; }
+  body.replaceChildren(...s.recent_alerts.map((a) => Q.el("tr", { class: "link", onclick: () => (location.href = "/fraud-alerts?alert=" + a.id) },
+    Q.el("td", { text: a.reference }), Q.el("td", { text: Q.when(a.created_at) }),
+    Q.el("td", { class: "num", text: Q.money(a.amount) }), Q.el("td", { class: "num", text: Q.pct(a.fraud_probability) }),
+    Q.el("td", {}, Q.riskBadge(a.risk_level)), Q.el("td", {}, Q.statusBadge(a.status)))));
+}
+
+function drawModel(s) {
+  const m = s.model;
+  if (!m) { $("model").replaceChildren(Q.el("p", { class: "muted", text: "No model metrics saved yet." })); return; }
+  const item = (k, v) => [Q.el("dt", { text: k }), Q.el("dd", { text: v })];
+  $("model").replaceChildren(
+    Q.el("p", {}, "Selected model: ", Q.el("b", { text: m.name })),
+    Q.el("dl", { class: "kv" }, item("Precision", Q.pct(m.precision)), item("Recall", Q.pct(m.recall)), item("F1 score", m.f1.toFixed(3)), item("ROC-AUC", m.roc_auc.toFixed(3)), item("PR-AUC", m.pr_auc.toFixed(3))),
+    Q.el("p", { class: "note", text: "Measured on 20,000 simulated payments the model never saw during training." }));
+}
+
+async function load() {
+  drawPresets();
+  $("err").textContent = "";
+  try {
+    const s = await Q.api("/stats", { params: range });
+    drawKpis(s); drawCharts(s); drawRecent(s); drawModel(s);
+  } catch (e) { $("err").textContent = e.message; }
+}
+$("apply").onclick = () => { range = { from: $("from").value, to: $("to").value }; load(); };
+load();
+</script>
+</body></html>

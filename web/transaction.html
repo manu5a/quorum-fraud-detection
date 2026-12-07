@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quorum · Transaction</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<div id="top"></div>
+<main>
+<div class="title"><div><h1 id="h">Transaction</h1><p id="sub"></p></div><a href="/history" class="btn ghost">Back to all transactions</a></div>
+<p class="toast err" id="err" role="alert"></p>
+<div id="page" class="hidden">
+  <div class="grid2">
+    <section class="card"><h2>Fraud score</h2>
+      <div class="bigscore" id="score"></div>
+      <div class="meter" id="meter"><i></i><u></u></div>
+      <p class="note" id="meterNote"></p>
+      <p id="verdict"></p>
+      <div id="reason"></div>
+    </section>
+    <section class="card"><h2>Payment details</h2><dl class="kv" id="details"></dl></section>
+  </div>
+  <section class="card"><h2>Why this score</h2>
+    <p class="sub" id="whySub"></p>
+    <div id="why" class="chart"></div>
+  </section>
+  <section class="card hidden" id="alertCard"><h2>Fraud alert</h2><div id="alertBody"></div></section>
+</div>
+</main>
+<div id="foot"></div>
+<script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+Q.shell("/history");
+const $ = (id) => document.getElementById(id);
+const LABELS = { amount: "Amount", hour: "Hour of day", distance_km: "Distance from usual place", txns_last_10min: "Payments in last 10 min", new_device: "New device", foreign: "Foreign payment" };
+const VALUE = { amount: (v) => Q.money(v), hour: (v) => Q.hourText(v), distance_km: (v) => Math.round(v).toLocaleString("en-GB") + " km", txns_last_10min: (v) => v, new_device: (v) => (v ? "Yes" : "No"), foreign: (v) => (v ? "Yes" : "No") };
+const id = location.pathname.split("/").pop();
+
+function row(k, v) { return [Q.el("dt", { text: k }), Q.el("dd", {}, v)]; }
+
+async function load() {
+  try {
+    const t = await Q.api("/transactions/" + id);
+    document.title = "Quorum · " + t.reference;
+    $("h").textContent = t.reference;
+    $("sub").textContent = Q.whenLong(t.created_at);
+    $("score").textContent = Q.pct(t.fraud_probability);
+    $("score").style.color = t.flagged ? "var(--bad)" : "var(--ok)";
+    const bar = $("meter").querySelector("i"), line = $("meter").querySelector("u");
+    bar.style.width = Math.min(100, t.fraud_probability * 100) + "%"; bar.className = t.flagged ? "hot" : "";
+    line.style.left = Math.min(100, t.threshold * 100) + "%";
+    $("meterNote").textContent = "The black line is the alert line (" + Q.pct(t.threshold) + "). A score at or above it raises an alert.";
+    $("verdict").replaceChildren(Q.resultBadge(t.flagged), " ", t.alert ? Q.riskBadge(t.alert.risk_level) : "", t.flagged ? " This payment raised an alert." : " This payment was allowed.");
+    $("details").replaceChildren(...[
+      row("Amount", VALUE.amount(t.amount)), row("Hour of day", VALUE.hour(t.hour)), row("Distance from usual place", VALUE.distance_km(t.distance_km)),
+      row("Payments in last 10 min", t.txns_last_10min), row("New device", VALUE.new_device(t.new_device)), row("Foreign payment", VALUE.foreign(t.foreign)),
+      row("Source", t.source === "simulator" ? "Simulated feed" : "Checked by hand"), row("Scored by", t.model_name),
+      t.simulated_label === null ? null : row("True answer (simulation)", t.simulated_label ? "Fraud" : "Genuine"),
+    ].filter(Boolean).flat());
+    $("page").classList.remove("hidden");
+    drawWhy(t.explanation);
+    drawAlert(t);
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+function drawWhy(ex) {
+  if (!ex) { $("whySub").textContent = "No explanation is available."; return; }
+  const items = ex.contributions.slice().sort((a, b) => Math.abs(a.contribution) - Math.abs(b.contribution));
+  const unit = ex.unit === "probability" ? "probability points" : "log-odds";
+  $("whySub").textContent = "Red bars pushed the fraud score up. Green bars pushed it down. Bars are SHAP values, measured in " + unit + ". The longer the bar, the bigger the effect.";
+  Plotly.react("why", [{
+    type: "bar", orientation: "h",
+    y: items.map((c) => LABELS[c.feature] + " (" + VALUE[c.feature](c.value) + ")"),
+    x: items.map((c) => c.contribution),
+    marker: { color: items.map((c) => (c.contribution >= 0 ? Q.COLORS.red : Q.COLORS.okgreen)) },
+    hovertemplate: "%{y}<br>%{x:+.3f}<extra></extra>",
+  }], Q.layout({ margin: { l: 250, r: 20, t: 10, b: 40 }, showlegend: false, xaxis: { gridcolor: "#dcdfe4", zerolinecolor: "#1f2328", title: "Effect on the score" } }), Q.PLOT);
+}
+
+function drawAlert(t) {
+  if (!t.alert) return;
+  $("alertCard").classList.remove("hidden");
+  $("alertBody").replaceChildren(
+    Q.el("dl", { class: "kv" }, ...row("Alert", Q.el("a", { href: "/fraud-alerts?alert=" + t.alert.id, text: t.alert.reference })),
+      ...row("Status", Q.statusBadge(t.alert.status)), ...row("Risk level", Q.riskBadge(t.alert.risk_level)), ...row("Assigned to", t.alert.assigned_to || "Nobody yet")),
+    Q.el("p", {}, Q.el("a", { class: "btn small", href: "/fraud-alerts?alert=" + t.alert.id, text: "Open in Fraud alerts" })));
+  fetch("/alerts/" + t.alert.id).then((r) => r.json()).then((a) => { if (a.reason) $("reason").replaceChildren(Q.el("div", { class: "reason", text: a.reason })); });
+}
+load();
+</script>
+</body></html>

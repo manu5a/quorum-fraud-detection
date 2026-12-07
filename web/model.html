@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quorum · Model</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head><body>
+<div id="top"></div>
+<main>
+<div class="title"><div><h1>Model</h1><p id="sub">How the three models compare, and why one was chosen.</p></div></div>
+<p class="toast err" id="err" role="alert"></p>
+<div id="page" class="hidden">
+  <section class="card"><h2>Model comparison</h2>
+    <p class="sub" id="rule"></p>
+    <div class="scroll"><table>
+      <thead><tr><th>Model</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">ROC-AUC</th><th class="num">PR-AUC</th><th class="num">Alert line</th><th class="num">Validation PR-AUC</th></tr></thead>
+      <tbody id="cmp"></tbody></table></div>
+    <p class="note">Precision, recall and F1 are measured at each model's own alert line. All figures are on a test set the models never saw. The data is synthetic.</p>
+  </section>
+
+  <div class="grid2">
+    <section class="card"><h2>Precision-recall curve</h2><p class="sub">Further up and to the right is better. This is the fairest curve when fraud is rare.</p><div id="pr" class="chart"></div></section>
+    <section class="card"><h2>ROC curve</h2><p class="sub">Further up and to the left is better. The dotted line is a coin flip.</p><div id="roc" class="chart"></div></section>
+  </div>
+
+  <div class="grid2">
+    <section class="card"><div class="between"><h2>Confusion matrix</h2><select id="cmModel" style="width:auto" aria-label="Model"></select></div>
+      <p class="sub" id="cmSub"></p><div id="cm"></div></section>
+    <section class="card"><h2>Feature importance</h2><p class="sub" id="fiSub"></p><div id="fi" class="chart"></div></section>
+  </div>
+
+  <section class="card"><h2>What these words mean</h2>
+    <dl class="glossary">
+      <dt>Precision</dt><dd>Of the payments Quorum flagged, how many were really fraud. Low precision means many false alarms.</dd>
+      <dt>Recall</dt><dd>Of all the real frauds, how many Quorum caught. Low recall means fraud slipping through.</dd>
+      <dt>F1 score</dt><dd>One number that balances precision and recall.</dd>
+      <dt>ROC-AUC</dt><dd>How well the model ranks fraud above normal payments, from 0.5 (guessing) to 1.0 (perfect).</dd>
+      <dt>PR-AUC</dt><dd>Like ROC-AUC, but focused on the rare fraud class. A model that guesses scores about the fraud rate, which is 2% here, so values far above that matter.</dd>
+      <dt>Confusion matrix</dt><dd>A count of the four outcomes: caught fraud, false alarms, missed fraud and correctly allowed payments.</dd>
+      <dt>Alert line</dt><dd>The score above which a payment raises an alert. It is chosen on validation data to give the best F1.</dd>
+      <dt>SHAP</dt><dd>A method that splits a score into how much each detail pushed it up or down. Feature importance is the average size of those pushes.</dd>
+    </dl>
+  </section>
+</div>
+</main>
+<div id="foot"></div>
+<script src="/static/app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+Q.shell("/model");
+const $ = (id) => document.getElementById(id);
+const PALETTE = { "Random Forest": Q.COLORS.okgreen, "Logistic Regression": Q.COLORS.gold, "Gradient Boosting": Q.COLORS.blue };
+let data;
+
+function drawTable() {
+  $("cmp").replaceChildren(...data.models.map((m) => Q.el("tr", { style: m.selected ? "background:#e6e9ed" : "" },
+    Q.el("td", {}, m.name, m.selected ? [" ", Q.el("span", { class: "badge s-new", text: "SELECTED" })] : null),
+    Q.el("td", { class: "num", text: Q.pct(m.precision) }), Q.el("td", { class: "num", text: Q.pct(m.recall) }), Q.el("td", { class: "num", text: m.f1.toFixed(3) }),
+    Q.el("td", { class: "num", text: m.roc_auc.toFixed(3) }), Q.el("td", { class: "num", text: m.pr_auc.toFixed(3) }),
+    Q.el("td", { class: "num", text: Q.pct(m.threshold) }), Q.el("td", { class: "num", text: m.validation_pr_auc.toFixed(3) }))));
+}
+
+function drawCurves() {
+  const trace = (m, x, y) => ({ x: m.curves[x[0]][x[1]], y: m.curves[y[0]][y[1]], type: "scatter", mode: "lines", name: m.name, line: { color: PALETTE[m.name], width: m.selected ? 3.5 : 2 } });
+  Plotly.react("pr", data.models.map((m) => trace(m, ["pr", "recall"], ["pr", "precision"])),
+    Q.layout({ xaxis: { gridcolor: "#dcdfe4", title: "Recall", range: [0, 1] }, yaxis: { gridcolor: "#dcdfe4", title: "Precision", range: [0, 1] } }), Q.PLOT);
+  const roc = data.models.map((m) => trace(m, ["roc", "fpr"], ["roc", "tpr"]));
+  roc.push({ x: [0, 1], y: [0, 1], type: "scatter", mode: "lines", name: "Guessing", line: { color: "#999", dash: "dot" }, hoverinfo: "skip" });
+  Plotly.react("roc", roc, Q.layout({ xaxis: { gridcolor: "#dcdfe4", title: "False alarm rate", range: [0, 1] }, yaxis: { gridcolor: "#dcdfe4", title: "Recall", range: [0, 1] } }), Q.PLOT);
+}
+
+function drawMatrix(name) {
+  const m = data.models.find((x) => x.name === name), c = m.confusion_matrix;
+  const cell = (n, label, cls) => Q.el("div", { class: "cell " + cls }, Q.el("b", { text: Q.num(n) }), label);
+  $("cmSub").textContent = `${m.name} at its alert line of ${Q.pct(m.threshold)}, on ${Q.num(c.tn + c.fp + c.fn + c.tp)} test payments (${Q.num(c.tp + c.fn)} were fraud).`;
+  $("cm").replaceChildren(Q.el("div", { class: "cm" },
+    Q.el("div", { class: "h" }, ""), Q.el("div", { class: "h", text: "Quorum said: allowed" }), Q.el("div", { class: "h", text: "Quorum said: alert" }),
+    Q.el("div", { class: "h", text: "Really genuine" }), cell(c.tn, "Correctly allowed", "good"), cell(c.fp, "False alarms", "badc"),
+    Q.el("div", { class: "h", text: "Really fraud" }), cell(c.fn, "Missed fraud", "badc"), cell(c.tp, "Fraud caught", "good")));
+}
+
+function drawImportance() {
+  const items = data.feature_importance.slice().reverse();
+  $("fiSub").textContent = `Average effect of each detail on the selected model's score (mean absolute SHAP value, in ${data.importance_unit}), over 2,000 test payments.`;
+  Plotly.react("fi", [{ type: "bar", orientation: "h", y: items.map((i) => i.label), x: items.map((i) => i.importance), marker: { color: Q.COLORS.green }, hovertemplate: "%{y}: %{x:.3f}<extra></extra>" }],
+    Q.layout({ margin: { l: 190, r: 20, t: 10, b: 40 }, showlegend: false, xaxis: { gridcolor: "#dcdfe4", title: "Average effect on the score" } }), Q.PLOT);
+}
+
+(async () => {
+  try {
+    data = await Q.api("/metrics");
+    $("sub").textContent = `Trained ${Q.whenLong(data.trained_at)} on ${Q.num(data.train_rows)} simulated payments. Selected: ${data.selected}.`;
+    $("rule").textContent = data.selection_rule;
+    $("page").classList.remove("hidden");
+    drawTable(); drawCurves(); drawImportance();
+    $("cmModel").replaceChildren(...data.models.map((m) => Q.el("option", { value: m.name, selected: m.selected, text: m.name })));
+    $("cmModel").onchange = (e) => drawMatrix(e.target.value);
+    drawMatrix(data.selected);
+  } catch (e) { $("err").textContent = e.message; }
+})();
+</script>
+</body></html>
